@@ -702,9 +702,9 @@ func _update_cam(snap: bool = false) -> void:
 	var want: Vector3
 	var look: Vector3
 	if _cam_mode == 0:
-		# 어깨 너머 — 줄 선 주민이 화면을 가리지 않게 뒤로 빼고 위에서 내려다본다
-		want = _pos - fwd * 8.2 + right * 1.6 + Vector3(0, 2.7, 0)
-		look = _pos + fwd * 13.0 + right * 0.8 + Vector3(0, 1.0, 0)
+		# 정중앙 추적 — 뒤로 빼고 위에서 내려다본다 (좌우 오프셋 없음)
+		want = _pos - fwd * 8.2 + Vector3(0, 2.7, 0)
+		look = _pos + fwd * 13.0 + Vector3(0, 1.0, 0)
 		# 건물에 박히면 캐릭터 쪽으로 당긴다
 		for i in range(6):
 			if not _blocked.has(_cell(want)):
