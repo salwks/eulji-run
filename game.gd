@@ -756,13 +756,14 @@ func _process(dt: float) -> void:
 		return
 
 	# ── 조작: ↑↓ 전진/후진, ←→ 회전(카메라도 같이), Space 점프 ──
-	var turn := float(Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D)) \
-			  - float(Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A))
+	# 회전은 반대로: ← 를 누르면(=turn 음수) 시계방향으로 도는 게 더 자연스럽다
+	var turn := float(Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A)) \
+			  - float(Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D))
 	var go := float(Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W)) \
 			- float(Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S))
-	# 조이스틱: X = 회전, Y = 전후 (위가 전진)
+	# 조이스틱: X = 회전(반대), Y = 전후 (위가 전진)
 	if absf(_tv.x) > 0.12:
-		turn += _tv.x
+		turn -= _tv.x
 	if absf(_tv.y) > 0.12:
 		go += -_tv.y
 	turn = clampf(turn, -1.0, 1.0)
