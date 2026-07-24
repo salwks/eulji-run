@@ -63,6 +63,7 @@ var _cstat := {}               # 차량 통계
 var _occ := {}                 # 건물·나무가 차지한 칸 (게임에서 충돌로 씀)
 var _game: Node3D              # 게임 레이어 (G키)
 var _help: Label
+var _start_btn: Button
 var _ground: MeshInstance3D
 var _mat_soil: StandardMaterial3D
 var _mat_grass: StandardMaterial3D
@@ -1492,6 +1493,14 @@ func _ready() -> void:
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
 	l.add_theme_constant_override("outline_size", 6)
 	ui.add_child(l)
+	# 모바일엔 키보드가 없으므로 시작 버튼을 둔다
+	_start_btn = Button.new()
+	_start_btn.text = "▶  게임 시작"
+	_start_btn.add_theme_font_size_override("font_size", 30)
+	_start_btn.size = Vector2(240, 74)
+	_start_btn.position = Vector2(get_viewport().get_visible_rect().size.x * 0.5 - 120, 120)
+	_start_btn.pressed.connect(_toggle_game)
+	ui.add_child(_start_btn)
 
 func _fit_camera() -> void:
 	if true:
@@ -1516,13 +1525,18 @@ func _toggle_game() -> void:
 		_game = null
 		_cam.current = true
 		_help.visible = true
+		_start_btn.visible = true
 		return
 	_help.visible = false
+	_start_btn.visible = false
 	var g: Node3D = Node3D.new()
 	g.set_script(load("res://game.gd"))
 	_game = g
 	add_child(g)
 	g.setup(self, TILE, _road, _occ, GW, GH)
+	g.restart.connect(func():
+		_toggle_game()
+		_toggle_game())
 	g.start()
 
 # ─── 인터랙티브 ───

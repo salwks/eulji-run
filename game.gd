@@ -4,6 +4,7 @@ extends Node3D
 ##  · 물리엔진 없음. 칸 격자 기반 충돌 + 빵부스러기(breadcrumb) 추종
 
 signal finished
+signal restart
 
 const CHAR_SCALE := 0.38       # 모델 2.7 → 약 1.0m. 도로 아스팔트 폭 2.67m 에 맞춘 값
 const CHAR_FACE := 0.0         # Blocky 캐릭터는 +Z 정면 — 건물·차량과 같은 규약
@@ -63,6 +64,7 @@ var _best_combo := 0
 var _over := false
 var _hud: Label
 var dbg_target := Vector3.INF     # 테스트용 자동조종
+var force_touch := false          # 데스크톱에서 터치 UI 시험용
 var _cam_mode := 0                # 0=숄더뷰 1=부감
 var _big: Label
 var _ui: CanvasLayer
@@ -81,6 +83,19 @@ var _combo := 0                # 연속 획득 (음이 점점 올라간다)
 var _combo_t := 0.0
 var _flash: ColorRect
 var _flash_t := 0.0
+
+# ── 터치 조작 (모바일엔 키보드가 없다) ──
+var _touch_ui: Control
+var _stick_base: Control
+var _stick_knob: Control
+var _jump_btn: Control
+var _cam_btn: Button
+var _rst_btn: Button
+var _stick_id := -1           # 조이스틱을 잡고 있는 터치 index (-1 = 안 잡음)
+var _tv := Vector2.ZERO       # 조이스틱 출력 (-1..1)
+var _tjump := false
+const STICK_R := 90.0         # 조이스틱 반경(px, 1280x720 기준)
+const BTN_R := 66.0
 var _compass: Control          # 상단 나침반 띠
 var _bar: ColorRect
 var _cticks: Array = []        # 방위 눈금 라벨
@@ -206,6 +221,11 @@ func start() -> void:
 	print("Eulji Run — 출발: 막다른골목 %s (헬스장까지 %d칸)" % [start_cell, bd])
 	_pos = _wpos(start_cell)
 	_player.position = _pos
+	# 막다른 골목은 맵 바깥을 향하는 경우가 많다 → 헬스장 쪽을 보고 시작
+	var look_to := _gym - Vector3(_pos.x, 0, _pos.z)
+	if look_to.length() > 0.1:
+		_yaw = atan2(look_to.x, look_to.z)
+	_player.rotation.y = _yaw
 	_crumbs.clear()
 
 	# ── 게으른 주민들: 마당(도로 아닌 빈 칸)에 앉혀둔다 ──
@@ -263,6 +283,7 @@ func start() -> void:
 	_update_cam(true)
 	_make_sfx()
 	_make_hud()
+	_make_touch()
 	set_process(true)
 	_snd("start")
 	_banner("게임 시작!", Color(0.4, 1.0, 0.6), 2.2)
@@ -271,6 +292,118 @@ func start() -> void:
 	print("Eulji Run 시작 — 주민 %d명 · 헬스장 %s · 제한 %.0f초"
 		% [_villagers.size(), _gym, TIME_LIMIT])
 
+
+## 원형 UI 조각 (조이스틱·버튼)
+func _circle(r: float, col: Color, parent: Control) -> Control:
+	var c := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(int(r))
+	sb.set_border_width_all(3)
+	sb.border_color = Color(1, 1, 1, 0.55)
+	c.add_theme_stylebox_override("panel", sb)
+	c.size = Vector2(r * 2.0, r * 2.0)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(c)
+	return c
+
+## 터치 조작 UI — 왼쪽 조이스틱(전후·회전), 오른쪽 점프
+func _make_touch() -> void:
+	_touch_ui = Control.new()
+	_ui.add_child(_touch_ui)
+	_touch_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_touch_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vs := get_viewport().get_visible_rect().size
+	_stick_base = _circle(STICK_R, Color(0.1, 0.1, 0.12, 0.30), _touch_ui)
+	_stick_base.position = Vector2(46, vs.y - STICK_R * 2.0 - 58)
+	_stick_knob = _circle(STICK_R * 0.46, Color(0.35, 0.8, 1.0, 0.62), _touch_ui)
+	_center_knob()
+	_jump_btn = _circle(BTN_R, Color(0.9, 0.75, 0.15, 0.42), _touch_ui)
+	_jump_btn.position = Vector2(vs.x - BTN_R * 2.0 - 52, vs.y - BTN_R * 2.0 - 64)
+	var jl := _styled(24, Color.WHITE)
+	jl.text = "점프"
+	jl.position = Vector2(BTN_R - 26, BTN_R - 18)
+	_jump_btn.add_child(jl)
+	# 시점 전환 / 재시작 — 모바일엔 1·2·R 키가 없다
+	_cam_btn = Button.new()
+	_cam_btn.text = "시점"
+	_cam_btn.size = Vector2(96, 52)
+	_cam_btn.position = Vector2(vs.x * 0.5 - 106, vs.y - 74)
+	_cam_btn.pressed.connect(func():
+		_cam_mode = 1 - _cam_mode
+		_update_cam(true))
+	_touch_ui.add_child(_cam_btn)
+	_rst_btn = Button.new()
+	_rst_btn.text = "재시작"
+	_rst_btn.size = Vector2(96, 52)
+	_rst_btn.position = Vector2(vs.x * 0.5 + 10, vs.y - 74)
+	_rst_btn.pressed.connect(func(): emit_signal("restart"))
+	_touch_ui.add_child(_rst_btn)
+	# 터치가 없는 환경(데스크톱)에서는 숨긴다.
+	# 모바일 웹은 web_android / web_ios 로도 잡아준다 (터치 감지가 빗나가는 기기가 있다)
+	# 터치 감지가 빗나가는 기기가 있어 조건을 넓게 잡는다.
+	# 좁거나 세로인 화면이면 사실상 모바일이므로 터치 UI 를 띄운다.
+	var narrow: bool = vs.x < 900.0 or vs.y > vs.x
+	_touch_ui.visible = (DisplayServer.is_touchscreen_available()
+		or OS.has_feature("mobile") or OS.has_feature("web_android")
+		or OS.has_feature("web_ios") or narrow or force_touch)
+
+func _center_knob() -> void:
+	var c: Vector2 = _stick_base.position + Vector2(STICK_R, STICK_R)
+	_stick_knob.position = c - Vector2(STICK_R * 0.46, STICK_R * 0.46)
+
+## 터치와 마우스를 같이 받는다 (데스크톱에서 그대로 시험할 수 있게)
+func _touch_event(e: InputEvent) -> bool:
+	if not _touch_ui.visible:
+		return false
+	var pos := Vector2.INF
+	var idx := -1
+	var pressed := false
+	var moved := false
+	if e is InputEventScreenTouch:
+		var t := e as InputEventScreenTouch
+		pos = t.position; idx = t.index; pressed = t.pressed
+	elif e is InputEventScreenDrag:
+		var d := e as InputEventScreenDrag
+		pos = d.position; idx = d.index; moved = true
+	elif e is InputEventMouseButton:
+		var m := e as InputEventMouseButton
+		if m.button_index != MOUSE_BUTTON_LEFT:
+			return false
+		pos = m.position; idx = 99; pressed = m.pressed
+	elif e is InputEventMouseMotion and _stick_id == 99:
+		pos = (e as InputEventMouseMotion).position; idx = 99; moved = true
+	else:
+		return false
+
+	var sc: Vector2 = _stick_base.position + Vector2(STICK_R, STICK_R)
+	var jc: Vector2 = _jump_btn.position + Vector2(BTN_R, BTN_R)
+	if pressed:
+		if pos.distance_to(jc) <= BTN_R * 1.25:
+			_tjump = true
+			return true
+		if pos.distance_to(sc) <= STICK_R * 1.6:
+			_stick_id = idx
+			_drag_stick(pos, sc)
+			return true
+	elif moved and idx == _stick_id:
+		_drag_stick(pos, sc)
+		return true
+	elif not pressed and not moved and idx == _stick_id:
+		_stick_id = -1
+		_tv = Vector2.ZERO
+		_center_knob()
+		return true
+	elif not pressed and not moved:
+		_tjump = false
+	return false
+
+func _drag_stick(pos: Vector2, center: Vector2) -> void:
+	var v := pos - center
+	if v.length() > STICK_R:
+		v = v.normalized() * STICK_R
+	_stick_knob.position = center + v - Vector2(STICK_R * 0.46, STICK_R * 0.46)
+	_tv = v / STICK_R
 
 ## 파형을 직접 만들어 AudioStreamWAV 로. 주파수는 f0→f1 로 미끄러진다.
 func _tone(f0: float, f1: float, dur: float, vol: float = 0.5,
@@ -439,7 +572,7 @@ func _make_hud() -> void:
 	_feed.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_feed.offset_left = -560
 	_feed.offset_right = -20
-	_feed.offset_top = 86
+	_feed.offset_top = 156
 	_feed.alignment = BoxContainer.ALIGNMENT_BEGIN
 	# ── 상단 나침반 띠 ──
 	_compass = Control.new()
@@ -599,6 +732,8 @@ func _update_cam(snap: bool = false) -> void:
 
 
 func _input(e: InputEvent) -> void:
+	if _touch_event(e):
+		return
 	if e is InputEventKey and (e as InputEventKey).pressed:
 		var k := (e as InputEventKey).keycode
 		if k == KEY_1:
@@ -611,6 +746,9 @@ func _input(e: InputEvent) -> void:
 func _process(dt: float) -> void:
 	if _over:
 		return
+	# 브라우저 탭이 비활성화됐다 돌아오면 delta 가 몇 초씩 한 번에 들어온다.
+	# 그대로 두면 타이머가 통째로 날아가고 이동도 벽을 뚫는다.
+	dt = minf(dt, 0.1)
 	_time -= dt
 	if _time <= 0.0:
 		_time = 0.0
@@ -622,6 +760,13 @@ func _process(dt: float) -> void:
 			  - float(Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A))
 	var go := float(Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W)) \
 			- float(Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S))
+	# 조이스틱: X = 회전, Y = 전후 (위가 전진)
+	if absf(_tv.x) > 0.12:
+		turn += _tv.x
+	if absf(_tv.y) > 0.12:
+		go += -_tv.y
+	turn = clampf(turn, -1.0, 1.0)
+	go = clampf(go, -1.0, 1.0)
 	if dbg_target.x < 1e29:                     # 테스트용 자동조종
 		var dd := dbg_target - _pos
 		var want_a := atan2(dd.x, dd.z)
@@ -643,9 +788,10 @@ func _process(dt: float) -> void:
 			_pos.z = nz.z
 
 	# 점프 — 지면(y=0) 기준 자유낙하
-	if _grounded and Input.is_key_pressed(KEY_SPACE):
+	if _grounded and (Input.is_key_pressed(KEY_SPACE) or _tjump):
 		_vy = JUMP_V
 		_grounded = false
+		_tjump = false
 	if not _grounded:
 		_vy -= GRAVITY * dt
 		_pos.y += _vy * dt
@@ -752,6 +898,15 @@ func dbg_audio() -> String:
 func dbg_fx() -> String:
 	return "효과음 %d종 · 재생기 %d개 · 살아있는 이펙트 %d개 · 콤보 %d" \
 		% [_sfx.size(), _players.size(), _fx.size(), _combo]
+
+func dbg_stick_center() -> Vector2:
+	return _stick_base.position + Vector2(STICK_R, STICK_R)
+
+func dbg_jump_center() -> Vector2:
+	return _jump_btn.position + Vector2(BTN_R, BTN_R)
+
+func dbg_show_touch() -> void:
+	_touch_ui.visible = true
 
 func dbg_face_gym() -> void:
 	var to := _gym - Vector3(_pos.x, 0, _pos.z)
