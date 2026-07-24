@@ -88,14 +88,12 @@ var _flash_t := 0.0
 var _touch_ui: Control
 var _stick_base: Control
 var _stick_knob: Control
-var _jump_btn: Control
 var _cam_btn: Button
 var _rst_btn: Button
 var _stick_id := -1           # 조이스틱을 잡고 있는 터치 index (-1 = 안 잡음)
 var _tv := Vector2.ZERO       # 조이스틱 출력 (-1..1)
-var _tjump := false
 const STICK_R := 90.0         # 조이스틱 반경(px, 1280x720 기준)
-const BTN_R := 66.0
+
 var _compass: Control          # 상단 나침반 띠
 var _bar: ColorRect
 var _cticks: Array = []        # 방위 눈금 라벨
@@ -314,29 +312,28 @@ func _make_touch() -> void:
 	_touch_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_touch_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var vs := get_viewport().get_visible_rect().size
+	# 조이스틱 — 하단 가운데. (점프 버튼은 필요 없어 제거)
 	_stick_base = _circle(STICK_R, Color(0.1, 0.1, 0.12, 0.30), _touch_ui)
-	_stick_base.position = Vector2(46, vs.y - STICK_R * 2.0 - 58)
+	_stick_base.position = Vector2(vs.x * 0.5 - STICK_R, vs.y - STICK_R * 2.0 - 40)
 	_stick_knob = _circle(STICK_R * 0.46, Color(0.35, 0.8, 1.0, 0.62), _touch_ui)
 	_center_knob()
-	_jump_btn = _circle(BTN_R, Color(0.9, 0.75, 0.15, 0.42), _touch_ui)
-	_jump_btn.position = Vector2(vs.x - BTN_R * 2.0 - 52, vs.y - BTN_R * 2.0 - 64)
-	var jl := _styled(24, Color.WHITE)
-	jl.text = "점프"
-	jl.position = Vector2(BTN_R - 26, BTN_R - 18)
-	_jump_btn.add_child(jl)
-	# 시점 전환 / 재시작 — 모바일엔 1·2·R 키가 없다
+	# 시점 전환 / 재시작 — 모바일엔 1·2·R 키가 없다. 크게, 양쪽 아래 모서리에.
+	var bw := 150.0
+	var bh := 78.0
 	_cam_btn = Button.new()
 	_cam_btn.text = "시점"
-	_cam_btn.size = Vector2(96, 52)
-	_cam_btn.position = Vector2(vs.x * 0.5 - 106, vs.y - 74)
+	_cam_btn.add_theme_font_size_override("font_size", 30)
+	_cam_btn.size = Vector2(bw, bh)
+	_cam_btn.position = Vector2(40, vs.y - bh - 40)
 	_cam_btn.pressed.connect(func():
 		_cam_mode = 1 - _cam_mode
 		_update_cam(true))
 	_touch_ui.add_child(_cam_btn)
 	_rst_btn = Button.new()
 	_rst_btn.text = "재시작"
-	_rst_btn.size = Vector2(96, 52)
-	_rst_btn.position = Vector2(vs.x * 0.5 + 10, vs.y - 74)
+	_rst_btn.add_theme_font_size_override("font_size", 30)
+	_rst_btn.size = Vector2(bw, bh)
+	_rst_btn.position = Vector2(vs.x - bw - 40, vs.y - bh - 40)
 	_rst_btn.pressed.connect(func(): emit_signal("restart"))
 	_touch_ui.add_child(_rst_btn)
 	# 터치가 없는 환경(데스크톱)에서는 숨긴다.
@@ -377,12 +374,8 @@ func _touch_event(e: InputEvent) -> bool:
 		return false
 
 	var sc: Vector2 = _stick_base.position + Vector2(STICK_R, STICK_R)
-	var jc: Vector2 = _jump_btn.position + Vector2(BTN_R, BTN_R)
 	if pressed:
-		if pos.distance_to(jc) <= BTN_R * 1.25:
-			_tjump = true
-			return true
-		if pos.distance_to(sc) <= STICK_R * 1.6:
+		if pos.distance_to(sc) <= STICK_R * 1.7:
 			_stick_id = idx
 			_drag_stick(pos, sc)
 			return true
@@ -394,8 +387,6 @@ func _touch_event(e: InputEvent) -> bool:
 		_tv = Vector2.ZERO
 		_center_knob()
 		return true
-	elif not pressed and not moved:
-		_tjump = false
 	return false
 
 func _drag_stick(pos: Vector2, center: Vector2) -> void:
@@ -789,10 +780,9 @@ func _process(dt: float) -> void:
 			_pos.z = nz.z
 
 	# 점프 — 지면(y=0) 기준 자유낙하
-	if _grounded and (Input.is_key_pressed(KEY_SPACE) or _tjump):
+	if _grounded and Input.is_key_pressed(KEY_SPACE):   # 점프는 PC 만 (모바일 버튼 제거)
 		_vy = JUMP_V
 		_grounded = false
-		_tjump = false
 	if not _grounded:
 		_vy -= GRAVITY * dt
 		_pos.y += _vy * dt
@@ -902,9 +892,6 @@ func dbg_fx() -> String:
 
 func dbg_stick_center() -> Vector2:
 	return _stick_base.position + Vector2(STICK_R, STICK_R)
-
-func dbg_jump_center() -> Vector2:
-	return _jump_btn.position + Vector2(BTN_R, BTN_R)
 
 func dbg_show_touch() -> void:
 	_touch_ui.visible = true
@@ -1155,7 +1142,7 @@ func _refresh_hud() -> void:
 	for v in _villagers:
 		if v.state == 0 or v.state == 3:
 			left += 1
-	_hud.text = "⏱ %.1f초    데리고 있음 %d명    보낸 사람 %d명    점수 %d    남은 게으름뱅이 %d명\n↑↓ 전진·후진   ←→ 회전   Space 점프   [1]숄더 [2]부감   R 재시작" \
+	_hud.text = "⏱ %.1f초    데리고 있음 %d명    보낸 사람 %d명    점수 %d    남은 게으름뱅이 %d명\n↑↓ 전진·후진   ←→ 회전   [1]숄더 [2]부감   R 재시작" \
 		% [_time, _train.size(), _delivered, _score, left]
 
 
